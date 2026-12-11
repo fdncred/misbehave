@@ -42,6 +42,8 @@ Twenty seconds later Enter works again. Press it once, because Ctrl+C stays dead
 
 Each flag ran in its own nu, with the next commands typed at the following prompt. Tested on 2026-12-11 with nushell main, a5fbfebd2 on macOS and Linux and 35d699790 on Windows, without the two PRs below. Nu ran with `--no-config-file` in the Rex terminal, and Linux was Ubuntu under WSL. Other terminals can differ, above all for the keyboard flags.
 
+In WSL, the Windows console sits between nu and the terminal. That is probably why `--focus-events`, `--win32-input` and `--newline-mode` differ from macOS. Nobody has tested a Linux desktop yet, so expect those three rows to differ there.
+
 - **breaks** means the prompt, the keys or nu's own output are visibly wrong.
 - **leaks** means nu keeps working, but the damage is still there for every program you run next.
 - **heals** means nu or reedline repaired it by the next prompt.
@@ -50,7 +52,7 @@ Each flag ran in its own nu, with the next commands typed at the following promp
 | Flag | macOS | Linux | Windows | What goes wrong |
 | --- | --- | --- | --- | --- |
 | `--vt-input` | - | - | breaks | Enter, Backspace and Ctrl+C stop working, and Left prints `[D` |
-| `--kitty-keys` | leaks | leaks | breaks | On Windows, Enter, Backspace and Ctrl+C stop working, and Enter prints `[13u` |
+| `--kitty-keys` | breaks | breaks | breaks | Ctrl+C can't stop the next program. On Windows, Enter, Backspace and Ctrl+C also stop working at the prompt, and Enter prints `[13u` |
 | `--raw` | breaks | breaks | heals | Ctrl+C can't stop the next program, and tables print as a staircase |
 | `--no-signals` | breaks | breaks | heals | Ctrl+C can't stop the next program |
 | `--no-output-processing` | breaks | breaks | breaks | Tables print as a staircase. Windows heals, but prints `]133;D;0` and other codes as text first |
@@ -72,15 +74,15 @@ Each flag ran in its own nu, with the next commands typed at the following promp
 | `--no-enter` | leaks | leaks | - | Programs that read a line never see Enter |
 | `--nonblocking` | leaks | leaks | - | Programs that read stdin fail with EAGAIN |
 | `--mouse` | leaks | leaks | leaks | The mouse sends escape sequences to the next program |
-| `--focus-events` | leaks | leaks | no effect | The same for window focus. The Windows console keeps this on anyway |
+| `--focus-events` | leaks | no effect | no effect | The same for window focus. The Windows console keeps this on anyway, also for WSL |
 | `--bracketed-paste` | heals | heals | leaks | Pasted text arrives wrapped in `ESC [ 200 ~` |
 | `--app-keypad` | leaks | leaks | leaks | The number pad sends escape sequences |
-| `--modify-other-keys` | leaks | leaks | no effect | Ctrl+C and others arrive as escape sequences |
-| `--win32-input` | leaks | leaks | no effect | Keys arrive as Windows key records |
+| `--modify-other-keys` | leaks | leaks | leaks | Ctrl+C and others arrive as escape sequences |
+| `--win32-input` | leaks | breaks | no effect | Keys arrive as Windows key records. In WSL, Enter, Backspace and Ctrl+C stop working |
 | `--sync-output` | leaks | leaks | leaks | The terminal holds back output until it gives up waiting. How long that takes depends on the terminal |
 | `--insert-mode` | leaks | leaks | leaks | Programs that overwrite text push it to the right instead |
-| `--newline-mode` | leaks | leaks | leaks | Enter sends CR LF |
-| `--origin-mode` | leaks | leaks | leaks | Cursor positions count from the scroll region |
+| `--newline-mode` | leaks | breaks | leaks | Enter sends CR LF. In WSL, every Enter also submits an empty line |
+| `--origin-mode` | breaks | breaks | breaks | The cursor jumps to the top, so nu prints over earlier output. After that, cursor positions count from the scroll region |
 | `--cursor-shape` | leaks | leaks | leaks | The cursor stays a blinking underline |
 | `--no-quick-edit` | - | - | leaks | The mouse doesn't select text |
 | `--code-page` | - | - | leaks | Programs that write UTF-8 print garbage |
@@ -103,34 +105,46 @@ Two Nushell scripts in `scripts` check the results in this README. Run them afte
 
 ### scripts/sweep.nu
 
-This checks the table above. For each flag it starts nu in a fresh terminal, runs `misbehave`, and then uses nu the way a person would at the next prompt. It edits a line, types one longer than the window, prints a tab and a table, and presses Ctrl+C on a half typed line and on a running program.
+This runs every flag in the table above against nu, in the terminal you start it from:
 
 ```nu
-nu scripts/sweep.nu                              # every flag in the table for this OS
-nu scripts/sweep.nu raw mouse                    # only these
-nu scripts/sweep.nu "late=1500 --stray-output"   # any misbehave command line
-nu scripts/sweep.nu --nu-path ~/src/nushell/target/debug/nu
+nu scripts/sweep.nu                                          # every flag for this OS
+nu scripts/sweep.nu raw mouse                                # only these
+nu scripts/sweep.nu --nu-path ~/src/nushell/target/debug/nu  # test another nu
+nu -c "source scripts/sweep.nu; main | where changed"        # list only the differences
 ```
 
-Leave the first `--` off each flag, or nu takes it for a flag of the script. Each flag takes 10 seconds or more, so the whole table takes several minutes.
+Leave the first `--` off each flag, or nu takes it for a flag of the script.
 
-The result is a table with the README's verdict, the new verdict, and whether they differ. List only the differences with:
+The whole table takes a few seconds. The script starts nu, damages the terminal, lets nu show its next prompt, and then asks the terminal and `misbehave --status` what is still wrong. The result is a table with the README's verdict, the new one, and whether they disagree:
+
+- **heals** means nothing was left after the prompt.
+- **stays** means the damage was still there. The README calls that **breaks** or **leaks**.
+- **can't tell** means the terminal has no way to report this damage. Some terminals answer fewer questions than others.
+
+This mode doesn't press keys or look at the screen, so it can't tell **breaks** from **leaks**, and it misses damage that only shows on the screen. That's why it always reports `--no-output-processing` as changed on Windows.
+
+Your terminal gets every kind of damage while this runs, and is repaired at the end. The window title ends up empty. If something does go wrong, see [Getting your terminal back](#getting-your-terminal-back). What the terminal answered is in `target/sweep.jsonl`.
+
+### scripts/sweep.nu --rex
+
+If you have the [Rex](https://www.superlogical.com/rex/docs) terminal, `--rex` checks more. It starts nu in a fresh pane for each flag and uses it the way a person would at the next prompt. It edits a line, types one longer than the window, prints a tab and a table, and presses Ctrl+C on a half typed line and on a running program. It works in a Rex session of its own and removes it at the end.
 
 ```nu
-nu -c "source scripts/sweep.nu; main | where changed"
+nu scripts/sweep.nu --rex
+nu scripts/sweep.nu --rex kitty-keys
+nu scripts/sweep.nu --rex "late=1500 --stray-output"   # any misbehave command line
 ```
 
-The script compares each run with one that had no damage:
+Each flag takes 10 seconds or more, so the whole table takes several minutes. The script compares each run with one that had no damage, and gives the same verdicts as the README:
 
 - **breaks** means the screen differs.
 - **leaks** means the screen is the same, but the terminal or `misbehave --status` reports another mode.
 - **heals** means neither differs.
 
-If a verdict surprises you, add `--save-to some-folder` and look at the captured screens. `exit-code_0.txt` is the run without damage.
+If a verdict surprises you, add `--save-to some-folder` and look at the captured screens. `exit-code_0.txt` is the run without damage. The script can't see the window title or the mouse pointer.
 
-The script needs the [Rex](https://www.superlogical.com/rex/docs) terminal, because it types and reads the screen with the `rex` command. It works in a session of its own and removes it at the end. It can't see the window title or the mouse pointer.
-
-Rex can also reach another machine, so one computer can test all three systems. Paths are paths on that machine:
+Rex can also reach another machine with `--server`, which turns on `--rex` by itself. Paths are paths on that machine:
 
 ```nu
 (nu scripts/sweep.nu --server my-windows-host --pause 600ms
@@ -141,11 +155,11 @@ Rex can also reach another machine, so one computer can test all three systems. 
     --nu-path /home/me/nu --misbehave-dir /home/me/misbehave/target/debug)
 ```
 
-To add a flag to the sweep, add a row to the table. The script reads its flags from there.
+To add a flag to either mode, add a row to the table. The script reads its flags from there.
 
 ### scripts/console-mode.nu
 
-This checks the Windows console mode between two programs with no prompt in between, which covers the nushell#19809 results below. It needs only a console window, not Rex. Run it with the nu you want to test:
+This checks the Windows console mode between two programs with no prompt in between, which covers the nushell#19809 results below. Run it in a console window, with the nu you want to test:
 
 ```nu
 C:\nu\nu.exe --no-config-file scripts/console-mode.nu
