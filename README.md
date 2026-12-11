@@ -97,6 +97,62 @@ Each flag ran in its own nu, with the next commands typed at the following promp
 
 Not every leak is a bug. `stty -echo` has to keep working, so a shell can't undo every mode change. bash restores the tty mode only after a program crashes. `misbehave --raw --crash` in bash leaves Ctrl+C working, and in nu it doesn't.
 
+## Running the tests again
+
+Two Nushell scripts in `scripts` check the results in this README. Run them after a change to nushell or reedline, and build `misbehave` first with `cargo build`.
+
+### scripts/sweep.nu
+
+This checks the table above. For each flag it starts nu in a fresh terminal, runs `misbehave`, and then uses nu the way a person would at the next prompt. It edits a line, types one longer than the window, prints a tab and a table, and presses Ctrl+C on a half typed line and on a running program.
+
+```nu
+nu scripts/sweep.nu                              # every flag in the table for this OS
+nu scripts/sweep.nu raw mouse                    # only these
+nu scripts/sweep.nu "late=1500 --stray-output"   # any misbehave command line
+nu scripts/sweep.nu --nu-path ~/src/nushell/target/debug/nu
+```
+
+Leave the first `--` off each flag, or nu takes it for a flag of the script. Each flag takes 10 seconds or more, so the whole table takes several minutes.
+
+The result is a table with the README's verdict, the new verdict, and whether they differ. List only the differences with:
+
+```nu
+nu -c "source scripts/sweep.nu; main | where changed"
+```
+
+The script compares each run with one that had no damage:
+
+- **breaks** means the screen differs.
+- **leaks** means the screen is the same, but the terminal or `misbehave --status` reports another mode.
+- **heals** means neither differs.
+
+If a verdict surprises you, add `--save-to some-folder` and look at the captured screens. `exit-code_0.txt` is the run without damage.
+
+The script needs the [Rex](https://www.superlogical.com/rex/docs) terminal, because it types and reads the screen with the `rex` command. It works in a session of its own and removes it at the end. It can't see the window title or the mouse pointer.
+
+Rex can also reach another machine, so one computer can test all three systems. Paths are paths on that machine:
+
+```nu
+(nu scripts/sweep.nu --server my-windows-host --pause 600ms
+    --nu-path 'C:\nu\nu.exe' --misbehave-dir 'C:\misbehave\target\debug')
+
+# Linux in WSL on that host
+(nu scripts/sweep.nu --server my-windows-host --pause 700ms --wrapper "wsl.exe -d Ubuntu --"
+    --nu-path /home/me/nu --misbehave-dir /home/me/misbehave/target/debug)
+```
+
+To add a flag to the sweep, add a row to the table. The script reads its flags from there.
+
+### scripts/console-mode.nu
+
+This checks the Windows console mode between two programs with no prompt in between, which covers the nushell#19809 results below. It needs only a console window, not Rex. Run it with the nu you want to test:
+
+```nu
+C:\nu\nu.exe --no-config-file scripts/console-mode.nu
+```
+
+Every row must say `ok: true`.
+
 ## Testing the gopass fix on Windows
 
 [nushell/nushell#19775](https://github.com/nushell/nushell/issues/19775) is a prompt that ignores Enter after `gopass` exits. The readline library in gopass turns on `ENABLE_VIRTUAL_TERMINAL_INPUT` and never turns it off. `misbehave --vt-input` leaves the same flag on.
