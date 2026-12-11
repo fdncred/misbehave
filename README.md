@@ -171,7 +171,7 @@ Every row must say `ok: true`.
 
 [nushell/nushell#19775](https://github.com/nushell/nushell/issues/19775) is a prompt that ignores Enter after `gopass` exits. The readline library in gopass turns on `ENABLE_VIRTUAL_TERMINAL_INPUT` and never turns it off. `misbehave --vt-input` leaves the same flag on.
 
-[nushell/reedline#1377](https://github.com/nushell/reedline/pull/1377) clears the flag at the start of each prompt. The last column comes from reedline's `basic` example built from the PR, or from the PR's own description. It hasn't been run in a nu that includes the PR. Run these in nu on Windows:
+[nushell/reedline#1377](https://github.com/nushell/reedline/pull/1377) clears the flag at the start of each prompt. Both columns were tested on 2026-12-11 with nushell 35d699790 on Windows, built once as it is and once with the PR at 81d1858d. `scripts/sweep.nu` gave the same result for every other flag in both builds. Run these in nu on Windows:
 
 | Run | Without the PR | With the PR |
 | --- | --- | --- |
